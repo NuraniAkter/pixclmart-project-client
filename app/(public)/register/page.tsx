@@ -8,6 +8,7 @@ import { ArrowRight, Eye, EyeOff, Image as ImageIcon, Lock, Mail, User } from "l
 import { toast } from "sonner";
 import { authClient } from "@/app/lib/auth-client";
 import { apiFetch, clearTokenCache } from "@/lib/api";
+import { authErrorMessage } from "@/lib/auth-error";
 import { BrandLogo } from "@/components/brand-logo";
 import { GoogleIcon } from "@/components/google-icon";
 import { PixelLoader } from "@/components/pixel-loader";
@@ -28,7 +29,14 @@ function RegisterContent() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
-  const [error, setError] = useState("");
+  const initialAuthError = searchParams.get("error");
+  const [error, setError] = useState(
+    initialAuthError
+      ? initialAuthError === "access_denied"
+        ? "Google sign-up was cancelled."
+        : "Google sign-up failed. Please try again."
+      : ""
+  );
 
   const passwordChecks = useMemo(() => {
     const value = form.password;
@@ -93,8 +101,10 @@ function RegisterContent() {
       router.replace(target);
       router.refresh();
     } catch (err: any) {
-      const message =
-        err?.message || err?.error?.message || "Unable to register. Please try again.";
+      const message = authErrorMessage(
+        err,
+        "Unable to register. Please try again."
+      );
       setError(message);
       toast.error(message);
     } finally {
@@ -106,12 +116,21 @@ function RegisterContent() {
     setGoogleLoading(true);
     setError("");
     try {
-      await authClient.signIn.social({
+      const result = await authClient.signIn.social({
         provider: "google",
         callbackURL: redirect || "/dashboard",
+        errorCallbackURL: "/register?error=google",
       });
+      if (result?.error) {
+        throw new Error(result.error.message || "Google sign-up is not available right now");
+      }
+      // If the browser blocks or delays the redirect, let the user try again.
+      window.setTimeout(() => setGoogleLoading(false), 12000);
     } catch (err: any) {
-      const message = err?.message || "Google sign-up is not available right now";
+      const message = authErrorMessage(
+        err,
+        "Google sign-up is not available right now"
+      );
       setError(message);
       toast.error(message);
       setGoogleLoading(false);
