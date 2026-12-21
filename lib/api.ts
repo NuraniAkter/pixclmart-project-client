@@ -41,6 +41,7 @@ async function getToken(force = false): Promise<string | null> {
     const res = await fetch("/api/auth/token", {
       credentials: "include",
       cache: "no-store",
+      signal: AbortSignal.timeout(8_000),
     });
     if (!res.ok) return null;
     const json = (await res.json()) as { token?: string };
@@ -61,7 +62,7 @@ export async function apiFetch<T = unknown>(
   options: FetchOptions = {},
   retried = false
 ): Promise<ApiEnvelope<T>> {
-  const { body, headers, ...rest } = options;
+  const { body, headers, signal: externalSignal, ...rest } = options;
   const token = await getToken();
   const finalHeaders = new Headers(headers || {});
   if (token) finalHeaders.set("Authorization", `Bearer ${token}`);
@@ -73,18 +74,27 @@ export async function apiFetch<T = unknown>(
     finalBody = JSON.stringify(body);
   }
   const url = path.startsWith("http") ? path : `${API_BASE}${path.startsWith("/") ? path : `/${path}`}`;
+  const signal = externalSignal
+    ? AbortSignal.any([externalSignal, AbortSignal.timeout(25_000)])
+    : AbortSignal.timeout(25_000);
   let res: Response;
   try {
     res = await fetch(url, {
       ...rest,
+      signal,
       body: finalBody,
       headers: finalHeaders,
       credentials: "include",
       cache: "no-store",
     });
-  } catch {
+  } catch (error) {
+    const timedOut =
+      error instanceof DOMException &&
+      (error.name === "TimeoutError" || error.name === "AbortError");
     throw new ApiError(
-      "Unable to reach the PixelMart server. Please check your connection and try again.",
+      timedOut
+        ? "The PixelMart server is taking too long to respond. Please try again."
+        : "Unable to reach the PixelMart server. Please check your connection and try again.",
       0
     );
   }
